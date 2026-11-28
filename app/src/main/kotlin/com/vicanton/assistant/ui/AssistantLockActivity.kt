@@ -189,7 +189,7 @@ class AssistantLockActivity : ComponentActivity() {
                 else statusTextState = "Không nhận được nội dung nói"
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                val text = partialResults?.getStringArrayList(RecognizerIntent.RESULTS_RECOGNITION)
+                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotEmpty()) partialTextState = text
             }
