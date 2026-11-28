@@ -1,6 +1,8 @@
 package com.vicanton.assistant.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -9,7 +11,10 @@ import android.speech.SpeechRecognizer
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,365 +22,351 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.lifecycleScope
+import androidx.core.content.ContextCompat
 import com.vicanton.assistant.ViCantonApp
 import com.vicanton.assistant.assistant.CommandResult
-import com.vicanton.assistant.service.AssistantForegroundService
+import com.vicanton.assistant.data.ChatTurn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
 
 class AssistantLockActivity : ComponentActivity() {
 
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var speechRecognizer: SpeechRecognizer? = null
+
+    private var isListeningState by mutableStateOf(false)
+    private var statusTextState by mutableStateOf("Sẵn sàng nghe trên màn hình khóa")
+    private var partialTextState by mutableStateOf("")
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceCapture()
+        } else {
+            statusTextState = "Cần cấp quyền Micro để nhận giọng nói"
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        turnOnLockScreenFlags()
 
-        val initialCommand = intent?.getStringExtra(EXTRA_INITIAL_COMMAND)?.trim().orEmpty()
-        val autoListen = intent?.getBooleanExtra(EXTRA_AUTO_LISTEN, false) ?: false
+        configureLockScreenFlags()
 
-        AssistantForegroundService.startService(
-            this,
-            AssistantForegroundService.ACTION_PAUSE_FOR_INTERACTION
-        )
+        val app = applicationContext as ViCantonApp
+        val prefs = app.prefs
 
         setContent {
-            MaterialTheme {
-                AssistantSheetScreen(
-                    initialCommand = initialCommand,
-                    autoListen = autoListen,
-                    onStartVoiceInput = { onResult, onError ->
-                        startSingleCommandRecognition(onResult, onError)
-                    },
-                    onDismiss = { finish() }
-                )
+            val chatHistory by prefs.chatHistory.collectAsState()
+            val isSpeaking by app.ttsEngine.isSpeaking.collectAsState()
+
+            LaunchedEffect(Unit) {
+                val autoListen = intent?.getBooleanExtra(EXTRA_AUTO_LISTEN, false) == true
+                if (autoListen) {
+                    ensureMicAndListen()
+                }
             }
-        }
 
-        if (initialCommand.isNotEmpty()) {
-            lifecycleScope.launch {
-                processCommand(initialCommand) {}
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        try {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.destroy()
-        } catch (_: Exception) {
-        }
-        speechRecognizer = null
-        AssistantForegroundService.startService(
-            this,
-            AssistantForegroundService.ACTION_RESUME_AFTER_INTERACTION
-        )
-        super.onDestroy()
-    }
-
-    private fun turnOnLockScreenFlags() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            LockScreenAssistantUi(
+                statusText = statusTextState,
+                partialText = partialTextState,
+                isListening = isListeningState,
+                isSpeaking = isSpeaking,
+                chatHistory = chatHistory,
+                onMicClick = {
+                    if (isListeningState) {
+                        stopVoiceCapture()
+                    } else {
+                        ensureMicAndListen()
+                    }
+                },
+                onAnswerCallClick = {
+                    val res = app.commandRouter.answerIncomingCall()
+                    if (res is CommandResult.Executed) {
+                        statusTextState = res.spokenFeedback
+                        prefs.appendChatTurn("assistant", res.spokenFeedback)
+                        if (prefs.autoSpeakAi.value) {
+                            app.ttsEngine.speakAssistant(res.spokenFeedback)
+                        }
+                    }
+                },
+                onStopSpeechClick = {
+                    app.ttsEngine.stop()
+                },
+                onCloseClick = {
+                    finish()
+                }
             )
         }
     }
 
-    private fun startSingleCommandRecognition(
-        onResult: (String) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        try {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.destroy()
-        } catch (_: Exception) {
+    private fun configureLockScreenFlags() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+    }
+
+    private fun ensureMicAndListen() {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startVoiceCapture()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun startVoiceCapture() {
+        val app = applicationContext as ViCantonApp
+        app.ttsEngine.stop()
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            statusTextState = "Thiết bị chưa hỗ trợ nhận diện giọng nói"
+            return
         }
 
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        speechRecognizer = recognizer
+        stopVoiceCapture()
+        partialTextState = ""
 
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onReadyForSpeech(params: Bundle?) {
+                isListeningState = true
+                statusTextState = "Đang nghe..."
+            }
+
+            override fun onBeginningOfSpeech() {
+                statusTextState = "Đang nhận giọng nói..."
+            }
+
+            override fun onRmsChanged(rmsdB: Float) = Unit
+
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+            override fun onEndOfSpeech() {
+                isListeningState = false
+                statusTextState = "Đang xử lý..."
+            }
 
             override fun onError(error: Int) {
-                onError("Không nghe rõ lệnh (mã lỗi: $error)")
+                isListeningState = false
+                statusTextState = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH -> "Không nghe rõ, bấm mic để thử lại"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hết thời gian nghe"
+                    SpeechRecognizer.ERROR_AUDIO -> "Lỗi thu âm từ micro"
+                    else -> "Lỗi nhận giọng nói ($error)"
+                }
             }
 
             override fun onResults(results: Bundle?) {
-                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    onResult(text)
+                isListeningState = false
+                partialTextState = ""
+                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                if (spoken.isNotEmpty()) {
+                    handleSpokenQuery(spoken)
                 } else {
-                    onError("Không nhận diện được giọng nói.")
+                    statusTextState = "Không nhận được nội dung nói"
                 }
             }
 
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partials = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_PARTIAL_RECOGNITION)
+                val text = partials?.firstOrNull()?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    partialTextState = text
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
 
-        val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
-        recognizer.startListening(recIntent)
+
+        speechRecognizer = recognizer
+        recognizer.startListening(intent)
     }
 
-    private suspend fun processCommand(
-        command: String,
-        onReplyReady: (String) -> Unit
-    ) {
-        val app = ViCantonApp.instance
-        when (val routed = app.commandRouter.route(command)) {
+    private fun stopVoiceCapture() {
+        isListeningState = false
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = null
+    }
+
+    private fun handleSpokenQuery(spoken: String) {
+        val app = applicationContext as ViCantonApp
+        val prefs = app.prefs
+
+        prefs.appendChatTurn("user", spoken)
+        statusTextState = "Đang xử lý: $spoken"
+
+        when (val cmd = app.commandRouter.route(spoken)) {
             is CommandResult.Executed -> {
-                onReplyReady(routed.spokenFeedback)
-                app.ttsEngine.speakAssistantReply(routed.spokenFeedback)
+                statusTextState = cmd.spokenFeedback
+                prefs.appendChatTurn("assistant", cmd.spokenFeedback)
+                if (prefs.autoSpeakAi.value) {
+                    app.ttsEngine.speakAssistant(cmd.spokenFeedback)
+                }
             }
+
             is CommandResult.NeedsAi -> {
-                app.prefs.appendChatTurn("user", routed.query)
-                val res = app.aiClient.ask(
-                    provider = app.prefs.aiProvider.value,
-                    apiKey = app.prefs.apiKey.value,
-                    model = app.prefs.aiModel.value,
-                    history = app.prefs.chatHistory.value,
-                    prompt = routed.query
-                )
-                val reply = res.getOrElse { "Lỗi AI: ${it.message ?: "không xác định"}" }
-                app.prefs.appendChatTurn("assistant", reply)
-                onReplyReady(reply)
-                if (app.prefs.autoSpeakAi.value) {
-                    app.ttsEngine.speakAssistantReply(reply)
+                val prompt = cmd.query
+                if (prompt.isBlank()) {
+                    statusTextState = "Sẵn sàng nghe"
+                    return
+                }
+
+                val apiKey = prefs.apiKey.value.trim()
+                val provider = prefs.aiProvider.value.trim().lowercase(Locale.ROOT)
+                val model = prefs.aiModel.value.trim().ifEmpty { "gemini-2.5-flash" }
+
+                if (apiKey.isEmpty()) {
+                    val fallback = "Chưa cấu hình API Key AI trong phần Cài đặt."
+                    statusTextState = fallback
+                    prefs.appendChatTurn("assistant", fallback)
+                    if (prefs.autoSpeakAi.value) {
+                        app.ttsEngine.speakAssistant(fallback)
+                    }
+                    return
+                }
+
+                activityScope.launch {
+                    statusTextState = "Đang hỏi AI..."
+                    val reply = withContext(Dispatchers.IO) {
+                        requestAiReply(provider, apiKey, model, prompt, prefs.chatHistory.value)
+                    }
+                    statusTextState = "Hoàn tất"
+                    prefs.appendChatTurn("assistant", reply)
+                    if (prefs.autoSpeakAi.value) {
+                        app.ttsEngine.speakAssistant(reply)
+                    }
                 }
             }
         }
     }
 
-    companion object {
-        const val EXTRA_INITIAL_COMMAND = "extra_initial_command"
-        const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
+    private fun requestAiReply(
+        provider: String,
+        apiKey: String,
+        model: String,
+        userPrompt: String,
+        history: List<ChatTurn>
+    ): String {
+        return try {
+            if (provider == "openai") {
+                requestOpenAiCompat(
+                    endpoint = "https://api.openai.com/v1/chat/completions",
+                    apiKey = apiKey,
+                    model = model.ifEmpty { "gpt-4o-mini" },
+                    userPrompt = userPrompt,
+                    history = history
+                )
+            } else {
+                requestGemini(
+                    apiKey = apiKey,
+                    model = model.ifEmpty { "gemini-2.5-flash" },
+                    userPrompt = userPrompt,
+                    history = history
+                )
+            }
+        } catch (e: Exception) {
+            "Lỗi gọi AI: ${e.message ?: "không xác định"}"
+        }
     }
-}
 
-@Composable
-private fun AssistantSheetScreen(
-    initialCommand: String,
-    autoListen: Boolean,
-    onStartVoiceInput: ((String) -> Unit, (String) -> Unit) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val app = ViCantonApp.instance
-    val scope = rememberCoroutineScope()
-    val history by app.prefs.chatHistory.collectAsState()
+    private fun requestGemini(
+        apiKey: String,
+        model: String,
+        userPrompt: String,
+        history: List<ChatTurn>
+    ): String {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+        }
 
-    var inputText by remember { mutableStateOf(initialCommand) }
-    var statusText by remember {
-        mutableStateOf(
-            if (initialCommand.isNotEmpty()) "Đang xử lý lệnh..."
-            else if (autoListen) "Đang nghe lệnh..."
-            else "Sẵn sàng nhận lệnh"
+        val contentsArray = JSONArray()
+        history.takeLast(8).forEach { turn ->
+            val role = if (turn.role == "assistant") "model" else "user"
+            contentsArray.put(
+                JSONObject()
+                    .put("role", role)
+                    .put("parts", JSONArray().put(JSONObject().put("text", turn.content)))
+            )
+        }
+        contentsArray.put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
         )
-    }
-    var lastReply by remember { mutableStateOf("") }
-    var isBusy by remember { mutableStateOf(initialCommand.isNotEmpty()) }
 
-    fun triggerVoice() {
-        isBusy = true
-        statusText = "Đang nghe bạn nói..."
-        onStartVoiceInput(
-            { heard ->
-                inputText = heard
-                statusText = "Đang xử lý: $heard"
-                scope.launch {
-                    val routed = app.commandRouter.route(heard)
-                    when (routed) {
-                        is CommandResult.Executed -> {
-                            lastReply = routed.spokenFeedback
-                            statusText = "Đã thực thi"
-                            isBusy = false
-                            app.ttsEngine.speakAssistantReply(routed.spokenFeedback)
-                        }
-                        is CommandResult.NeedsAi -> {
-                            app.prefs.appendChatTurn("user", routed.query)
-                            val res = app.aiClient.ask(
-                                provider = app.prefs.aiProvider.value,
-                                apiKey = app.prefs.apiKey.value,
-                                model = app.prefs.aiModel.value,
-                                history = app.prefs.chatHistory.value,
-                                prompt = routed.query
-                            )
-                            val reply = res.getOrElse { "Lỗi AI: ${it.message ?: "không xác định"}" }
-                            app.prefs.appendChatTurn("assistant", reply)
-                            lastReply = reply
-                            statusText = "Hoàn tất"
-                            isBusy = false
-                            if (app.prefs.autoSpeakAi.value) {
-                                app.ttsEngine.speakAssistantReply(reply)
-                            }
-                        }
-                    }
-                }
-            },
-            { err ->
-                statusText = err
-                isBusy = false
-            }
-        )
-    }
-
-    LaunchedEffect(autoListen) {
-        if (autoListen && initialCommand.isEmpty()) {
-            triggerVoice()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            app.ttsEngine.stopSpeaking()
-        }
-    }
-
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("ViCanton Assistant", style = MaterialTheme.typography.titleLarge)
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Đóng")
-                    }
-                }
-
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                if (lastReply.isNotEmpty()) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = lastReply,
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                } else if (history.isNotEmpty()) {
-                    val lastTurn = history.last()
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = lastTurn.content,
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Nhập hoặc nói lệnh") },
-                    singleLine = true
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = { triggerVoice() },
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = null)
-                        Spacer(modifier = Modifier.height(0.dp))
-                        Text(" Nói lệnh")
-                    }
-                    Button(
-                        onClick = {
-                            val cmd = inputText.trim()
-                            if (cmd.isEmpty()) return@Button
-                            isBusy = true
-                            statusText = "Đang xử lý..."
-                            scope.launch {
-                                when (val routed = app.commandRouter.route(cmd)) {
-                                    is CommandResult.Executed -> {
-                                        lastReply = routed.spokenFeedback
-                                        statusText = "Đã thực thi"
-                                        isBusy = false
-                                        app.ttsEngine.speakAssistantReply(routed.spokenFeedback)
-                                    }
-                                    is CommandResult.NeedsAi -> {
-                                        app.prefs.appendChatTurn("user", routed.query)
-                                        val res = app.aiClient.ask(
-                                            provider = app.prefs.aiProvider.value,
-                                            apiKey = app.prefs.apiKey.value,
-                                            model = app.prefs.aiModel.value,
-                                            history = app.prefs.chatHistory.value,
-                                            prompt = routed.query
-                                        )
-                                        val reply = res.getOrElse { "Lỗi AI: ${it.message ?: "không xác định"}" }
-                                        app.prefs.appendChatTurn("assistant", reply)
-                                        lastReply = reply
-                                        statusText = "Hoàn tất"
-                                        isBusy = false
-                                        if (app.prefs.autoSpeakAi.value) {
-                                            app.ttsEngine.speakAssistantReply(reply)
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Gửi")
-                    }
-                }
-            }
-        }
-    }
-}
+        val body = JSONObject()
+            .put(
+                "systemInstruction",
+                
