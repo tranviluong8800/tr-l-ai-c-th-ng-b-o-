@@ -205,7 +205,7 @@ class AssistantLockActivity : ComponentActivity() {
         speechRecognizer = recognizer
         recognizer.startListening(intent)
     }
-
+ 
     private fun stopVoiceCapture() {
         isListeningState = false
         try {
@@ -216,4 +216,200 @@ class AssistantLockActivity : ComponentActivity() {
         }
         speechRecognizer = null
     }
-    
+        private fun handleSpokenQuery(spoken: String) {
+        val app = applicationContext as ViCantonApp
+        val prefs = app.prefs
+
+        prefs.appendChatTurn("user", spoken)
+        statusTextState = "Đang xử lý: $spoken"
+
+        when (val cmd = app.commandRouter.route(spoken)) {
+            is CommandResult.Executed -> {
+                statusTextState = cmd.spokenFeedback
+                prefs.appendChatTurn("assistant", cmd.spokenFeedback)
+                if (prefs.autoSpeakAi.value) app.ttsEngine.speakAssistant(cmd.spokenFeedback)
+            }
+            is CommandResult.NeedsAi -> {
+                val prompt = cmd.query
+                if (prompt.isBlank()) {
+                    statusTextState = "Sẵn sàng nghe"
+                    return
+                }
+                val apiKey = prefs.apiKey.value.trim()
+                val provider = prefs.aiProvider.value.trim().lowercase(Locale.ROOT)
+                val model = prefs.aiModel.value.trim().ifEmpty { "gemini-2.5-flash" }
+
+                if (apiKey.isEmpty()) {
+                    val fallback = "Chưa cấu hình API Key AI trong phần Cài đặt."
+                    statusTextState = fallback
+                    prefs.appendChatTurn("assistant", fallback)
+                    if (prefs.autoSpeakAi.value) app.ttsEngine.speakAssistant(fallback)
+                    return
+                }
+
+                activityScope.launch {
+                    statusTextState = "Đang hỏi AI..."
+                    val reply = withContext(Dispatchers.IO) {
+                        requestAiReply(provider, apiKey, model, prompt, prefs.chatHistory.value)
+                    }
+                    statusTextState = "Hoàn tất"
+                    prefs.appendChatTurn("assistant", reply)
+                    if (prefs.autoSpeakAi.value) app.ttsEngine.speakAssistant(reply)
+                }
+            }
+        }
+    }
+
+    private fun requestAiReply(
+        provider: String,
+        apiKey: String,
+        model: String,
+        userPrompt: String,
+        history: List<ChatTurn>
+    ): String {
+        return try {
+            if (provider == "openai") {
+                requestOpenAiCompat(
+                    endpoint = "https://api.openai.com/v1/chat/completions",
+                    apiKey = apiKey,
+                    model = model.ifEmpty { "gpt-4o-mini" },
+                    userPrompt = userPrompt,
+                    history = history
+                )
+            } else {
+                requestGemini(
+                    apiKey = apiKey,
+                    model = model.ifEmpty { "gemini-2.5-flash" },
+                    userPrompt =
+               @Composable
+private fun LockScreenAssistantUi(
+    statusText: String,
+    partialText: String,
+    isListening: Boolean,
+    isSpeaking: Boolean,
+    chatHistory: List<ChatTurn>,
+    onMicClick: () -> Unit,
+    onAnswerCallClick: () -> Unit,
+    onStopSpeechClick: () -> Unit,
+    onCloseClick: () -> Unit
+) {
+    val bgBrush = Brush.verticalGradient(
+        colors = listOf(Color(0xFF0E1621), Color(0xFF172436), Color(0xFF0B1018))
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgBrush)
+            .padding(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "ViCanton Lock Assistant",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFAEC3DC)
+                    )
+                }
+                IconButton(onClick = onCloseClick) {
+                    Icon(Icons.Default.Close, contentDescription = "Đóng", tint = Color.White)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (partialText.isNotBlank()) {
+                    item {
+                        Surface(color = Color(0xFF233752), shape = RoundedCornerShape(14.dp)) {
+                            Text(
+                                text = "Đang nghe: $partialText",
+                                modifier = Modifier.padding(12.dp),
+                                color = Color(0xFFD9EBFF),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+
+                items(chatHistory.takeLast(12)) { turn ->
+                    val isUser = turn.role == "user"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                    ) {
+                        Surface(
+                            color = if (isUser) Color(0xFF1F5FA8) else Color(0xFF1D2B3E),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(0.86f)
+                        ) {
+                            Text(
+                                text = turn.content,
+                                modifier = Modifier.padding(12.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+             Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = onAnswerCallClick) {
+                        Icon(
+                            imageVector = Icons.Default.PhoneInTalk,
+                            contentDescription = null,
+                            tint = Color(0xFF8EC5FC),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Bắt máy", color = Color.White)
+                    }
+
+                    if (isSpeaking) {
+                        OutlinedButton(onClick = onStopSpeechClick) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = null,
+                                tint = Color(0xFFFF9E9E),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Tắt đọc", color = Color.White)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = onMicClick,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isListening) Color(0xFFD93848) else
+                        
