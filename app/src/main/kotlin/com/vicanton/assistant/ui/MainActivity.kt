@@ -125,16 +125,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         val micGranted = result[Manifest.permission.RECORD_AUDIO] == true
-        if (micGranted) {
-            startVoiceInput()
-        } else {
-            voiceStatusState = "Cần cấp quyền Micro để nhận diện giọng nói"
-        }
+        if (micGranted) startVoiceInput()
+        else voiceStatusState = "Cần cấp quyền Micro để nhận diện giọng nói"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         requestInitialRuntimePermissionsIfNeeded()
 
         val app = applicationContext as ViCantonApp
@@ -210,19 +206,9 @@ class MainActivity : ComponentActivity() {
                 isListening = isListeningState,
                 voiceStatus = voiceStatusState,
                 partialSpoken = partialSpokenState,
-                onMicClick = {
-                    if (isListeningState) {
-                        stopVoiceInput()
-                    } else {
-                        ensureMicAndStartVoice()
-                    }
-                },
-                onStopSpeech = {
-                    app.ttsEngine.stop()
-                },
-                onSendTextPrompt = { promptText ->
-                    handleUserMessage(promptText, prefs, app)
-                }
+                onMicClick = { if (isListeningState) stopVoiceInput() else ensureMicAndStartVoice() },
+                onStopSpeech = { app.ttsEngine.stop() },
+                onSendTextPrompt = { promptText -> handleUserMessage(promptText, prefs, app) }
             )
         }
     }
@@ -242,21 +228,14 @@ class MainActivity : ComponentActivity() {
         ) {
             needed.add(Manifest.permission.ANSWER_PHONE_CALLS)
         }
-        if (needed.isNotEmpty()) {
-            runtimePermissionLauncher.launch(needed.toTypedArray())
-        }
+        if (needed.isNotEmpty()) runtimePermissionLauncher.launch(needed.toTypedArray())
     }
 
     private fun ensureMicAndStartVoice() {
-        val granted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            startVoiceInput()
-        } else {
-            runtimePermissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-        }
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) startVoiceInput()
+        else runtimePermissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
     }
 
     private fun startVoiceInput() {
@@ -277,19 +256,13 @@ class MainActivity : ComponentActivity() {
                 isListeningState = true
                 voiceStatusState = "Đang nghe..."
             }
-
-            override fun onBeginningOfSpeech() {
-                voiceStatusState = "Đang nhận giọng nói..."
-            }
-
+            override fun onBeginningOfSpeech() { voiceStatusState = "Đang nhận giọng nói..." }
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
-
             override fun onEndOfSpeech() {
                 isListeningState = false
                 voiceStatusState = "Đang xử lý..."
             }
-
             override fun onError(error: Int) {
                 isListeningState = false
                 voiceStatusState = when (error) {
@@ -298,27 +271,19 @@ class MainActivity : ComponentActivity() {
                     else -> "Lỗi nhận giọng nói ($error)"
                 }
             }
-
             override fun onResults(results: Bundle?) {
                 isListeningState = false
                 partialSpokenState = ""
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    handleUserMessage(text, app.prefs, app)
-                } else {
-                    voiceStatusState = "Không nhận diện được câu nói"
-                }
+                if (text.isNotEmpty()) handleUserMessage(text, app.prefs, app)
+                else voiceStatusState = "Không nhận diện được câu nói"
             }
-
             override fun onPartialResults(partialResults: Bundle?) {
                 val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_PARTIAL_RECOGNITION)
                     ?.firstOrNull()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    partialSpokenState = text
-                }
+                if (text.isNotEmpty()) partialSpokenState = text
             }
-
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
 
@@ -354,11 +319,8 @@ class MainActivity : ComponentActivity() {
             is CommandResult.Executed -> {
                 voiceStatusState = cmd.spokenFeedback
                 prefs.appendChatTurn("assistant", cmd.spokenFeedback)
-                if (prefs.autoSpeakAi.value) {
-                    app.ttsEngine.speakAssistant(cmd.spokenFeedback)
-                }
+                if (prefs.autoSpeakAi.value) app.ttsEngine.speakAssistant(cmd.spokenFeedback)
             }
-
             is CommandResult.NeedsAi -> {
                 val apiKey = prefs.apiKey.value.trim()
                 val provider = prefs.aiProvider.value.trim().lowercase(Locale.ROOT)
@@ -368,9 +330,7 @@ class MainActivity : ComponentActivity() {
                     val msg = "Bạn chưa nhập API Key ở tab Cài đặt."
                     voiceStatusState = msg
                     prefs.appendChatTurn("assistant", msg)
-                    if (prefs.autoSpeakAi.value) {
-                        app.ttsEngine.speakAssistant(msg)
-                    }
+                    if (prefs.autoSpeakAi.value) app.ttsEngine.speakAssistant(msg)
                     return
                 }
 
@@ -381,9 +341,7 @@ class MainActivity : ComponentActivity() {
                     }
                     voiceStatusState = "Sẵn sàng"
                     prefs.appendChatTurn("assistant", reply)
-                    if (prefs.autoSpeakAi.value) {
-                        app.ttsEngine.speakAssistant(reply)
-                    }
+                    if (prefs.autoSpeakAi.value) app.ttsEngine.speakAssistant(reply)
                 }
             }
         }
@@ -407,7 +365,6 @@ class MainActivity : ComponentActivity() {
                     readTimeout = 30_000
                     doOutput = true
                 }
-
                 val messages = JSONArray().put(
                     JSONObject()
                         .put("role", "system")
@@ -421,20 +378,11 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 messages.put(JSONObject().put("role", "user").put("content", prompt))
-
-                val body = JSONObject()
-                    .put("model", model.ifEmpty { "gpt-4o-mini" })
-                    .put("messages", messages)
-
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(body.toString())
-                    writer.flush()
-                }
-
+                val body = JSONObject().put("model", model.ifEmpty { "gpt-4o-mini" }).put("messages", messages)
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()); it.flush() }
                 val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
                 val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
                 conn.disconnect()
-
                 val json = JSONObject(raw)
                 if (conn.responseCode !in 200..299) {
                     return "Lỗi OpenAI: ${json.optJSONObject("error")?.optString("message") ?: "HTTP ${conn.responseCode}"}"
@@ -455,7 +403,6 @@ class MainActivity : ComponentActivity() {
                     readTimeout = 30_000
                     doOutput = true
                 }
-
                 val contents = JSONArray()
                 history.takeLast(8).forEach { turn ->
                     contents.put(
@@ -464,33 +411,20 @@ class MainActivity : ComponentActivity() {
                             .put("parts", JSONArray().put(JSONObject().put("text", turn.content)))
                     )
                 }
-                contents.put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                )
-
+                contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt))))
                 val body = JSONObject()
                     .put(
                         "systemInstruction",
                         JSONObject().put(
                             "parts",
-                            JSONArray().put(
-                                JSONObject().put("text", "Bạn là trợ lý ViCanton. Trả lời ngắn gọn, rõ ràng, tự nhiên.")
-                            )
+                            JSONArray().put(JSONObject().put("text", "Bạn là trợ lý ViCanton. Trả lời ngắn gọn, rõ ràng, tự nhiên."))
                         )
                     )
                     .put("contents", contents)
-
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(body.toString())
-                    writer.flush()
-                }
-
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()); it.flush() }
                 val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
                 val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
                 conn.disconnect()
-
                 val json = JSONObject(raw)
                 if (conn.responseCode !in 200..299) {
                     return "Lỗi Gemini: ${json.optJSONObject("error")?.optString("message") ?: "HTTP ${conn.responseCode}"}"
@@ -500,7 +434,6 @@ class MainActivity : ComponentActivity() {
                     ?.optJSONObject("content")
                     ?.optJSONArray("parts")
                     ?: return "Không có phản hồi từ Gemini."
-
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) {
                     val t = parts.optJSONObject(i)?.optString("text").orEmpty()
@@ -531,7 +464,6 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainAssistantScreen(
@@ -564,20 +496,14 @@ private fun MainAssistantScreen(
     onStopSpeech: () -> Unit,
     onSendTextPrompt: (String) -> Unit
 ) {
-    val headerBrush = Brush.horizontalGradient(
-        colors = listOf(Color(0xFF1565C0), Color(0xFF00838F))
-    )
+    val headerBrush = Brush.horizontalGradient(colors = listOf(Color(0xFF1565C0), Color(0xFF00838F)))
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text(
-                            text = "ViCanton Assistant",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Text("ViCanton Assistant", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (listenerEnabled) "Thông báo: Đã cấp quyền" else "Thông báo: Chưa cấp quyền",
                             style = MaterialTheme.typography.labelSmall,
@@ -620,11 +546,7 @@ private fun MainAssistantScreen(
             }
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
                 0 -> AssistantChatTab(
                     headerBrush = headerBrush,
@@ -636,7 +558,6 @@ private fun MainAssistantScreen(
                     onSendTextPrompt = onSendTextPrompt,
                     onClearHistory = { prefs.clearChatHistory() }
                 )
-
                 1 -> ReaderConfigTab(
                     prefs = prefs,
                     listenerEnabled = listenerEnabled,
@@ -648,7 +569,6 @@ private fun MainAssistantScreen(
                     recentNotifications = recentNotifications,
                     onOpenNotificationAccess = onOpenNotificationAccess
                 )
-
                 else -> SettingsTab(
                     prefs = prefs,
                     wakeWordEnabled = wakeWordEnabled,
@@ -679,45 +599,22 @@ private fun AssistantChatTab(
 ) {
     var inputText by remember { mutableStateOf("") }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(12.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(headerBrush)
-                    .padding(14.dp),
+                modifier = Modifier.fillMaxWidth().background(headerBrush).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = voiceStatus,
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Text(voiceStatus, color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     if (partialSpoken.isNotBlank()) {
-                        Text(
-                            text = "Đang nghe: $partialSpoken",
-                            color = Color(0xFFE0F7FA),
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Text("Đang nghe: $partialSpoken", color = Color(0xFFE0F7FA), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (chatHistory.isNotEmpty()) {
                     IconButton(onClick = onClearHistory) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Xóa hội thoại",
-                            tint = Color.White
-                        )
+                        Icon(Icons.Default.Delete, contentDescription = "Xóa hội thoại", tint = Color.White)
                     }
                 }
             }
@@ -726,9 +623,7 @@ private fun AssistantChatTab(
         Spacer(modifier = Modifier.height(10.dp))
 
         LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(chatHistory) { turn ->
@@ -755,10 +650,7 @@ private fun AssistantChatTab(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
@@ -780,9 +672,7 @@ private fun AssistantChatTab(
             }
             Spacer(modifier = Modifier.width(4.dp))
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
+                modifier = Modifier.size(48.dp).clip(CircleShape)
                     .background(if (isListening) Color(0xFFD32F2F) else Color(0xFF1565C0))
                     .clickable { onMicClick() },
                 contentAlignment = Alignment.Center
@@ -816,43 +706,28 @@ private fun ReaderConfigTab(
 
     val installedApps = remember {
         val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
+        val intent = Intent(Intent.ACTION_MAIN, null).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
         @Suppress("DEPRECATION")
         pm.queryIntentActivities(intent, 0)
             .mapNotNull { ri ->
                 val pkg = ri.activityInfo?.packageName.orEmpty()
                 val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
-                if (pkg.isNotEmpty() && pkg != context.packageName) {
-                    InstalledAppInfo(pkg, label.ifEmpty { pkg })
-                } else {
-                    null
-                }
+                if (pkg.isNotEmpty() && pkg != context.packageName) InstalledAppInfo(pkg, label.ifEmpty { pkg }) else null
             }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase(Locale.getDefault()) }
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(14.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (!listenerEnabled) {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE))) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = "Chưa bật quyền đọc thông báo",
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFB71C1C)
-                    )
+                    Text("Chưa bật quyền đọc thông báo", fontWeight = FontWeight.Bold, color = Color(0xFFB71C1C))
                     Spacer(modifier = Modifier.height(6.dp))
-                    Button(onClick = onOpenNotificationAccess) {
-                        Text("Mở Cài đặt Truy cập thông báo")
-                    }
+                    Button(onClick = onOpenNotificationAccess) { Text("Mở Cài đặt Truy cập thông báo") }
                 }
             }
         }
@@ -865,37 +740,19 @@ private fun ReaderConfigTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Bật đọc thông báo", fontWeight = FontWeight.SemiBold)
-                    Switch(
-                        checked = readerEnabled,
-                        onCheckedChange = { prefs.setReaderEnabled(it) }
-                    )
+                    Switch(checked = readerEnabled, onCheckedChange = { prefs.setReaderEnabled(it) })
                 }
-
                 Text("Âm lượng đọc: ${(readerVolume * 100).toInt()}%")
-                Slider(
-                    value = readerVolume,
-                    onValueChange = { prefs.setReaderVolume(it) }
-                )
-
+                Slider(value = readerVolume, onValueChange = { prefs.setReaderVolume(it) })
                 Text("Tốc độ đọc: ${String.format(Locale.US, "%.2fx", speechRate)}")
-                Slider(
-                    value = speechRate,
-                    onValueChange = { prefs.setSpeechRate(it) },
-                    valueRange = 0.5f..2.0f
-                )
+                Slider(value = speechRate, onValueChange = { prefs.setSpeechRate(it) }, valueRange = 0.5f..2.0f)
             }
         }
 
         Card {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Từ điển thay thế phát âm", fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = dictKey,
                         onValueChange = { dictKey = it },
@@ -918,11 +775,8 @@ private fun ReaderConfigTab(
                                 dictValue = ""
                             }
                         }
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Thêm từ")
-                    }
+                    ) { Icon(Icons.Default.Add, contentDescription = "Thêm từ") }
                 }
-
                 replacementDict.forEach { (k, v) ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -939,37 +793,22 @@ private fun ReaderConfigTab(
         }
 
         Card {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Ứng dụng được đọc (để trống = đọc tất cả)",
-                    fontWeight = FontWeight.SemiBold
-                )
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Ứng dụng được đọc (để trống = đọc tất cả)", fontWeight = FontWeight.SemiBold)
                 installedApps.take(30).forEach { appInfo ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val nextChecked = appInfo.packageName !in selectedPackages
-                                prefs.togglePackage(appInfo.packageName, nextChecked)
-                            },
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            prefs.togglePackage(appInfo.packageName, appInfo.packageName !in selectedPackages)
+                        },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
                             checked = appInfo.packageName in selectedPackages,
-                            onCheckedChange = { checked ->
-                                prefs.togglePackage(appInfo.packageName, checked)
-                            }
+                            onCheckedChange = { checked -> prefs.togglePackage(appInfo.packageName, checked) }
                         )
                         Column {
                             Text(appInfo.label, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                appInfo.packageName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.Gray
-                            )
+                            Text(appInfo.packageName, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                         }
                     }
                 }
@@ -977,20 +816,11 @@ private fun ReaderConfigTab(
         }
 
         Card {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Thông báo đã đọc gần đây", fontWeight = FontWeight.SemiBold)
-                if (recentNotifications.isEmpty()) {
-                    Text("Chưa có thông báo nào được đọc.", color = Color.Gray)
-                } else {
-                    recentNotifications.take(15).forEach { item ->
-                        Text(
-                            text = "[${item.timeLabel}] ${item.appName}:${item.text}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
+                if (recentNotifications.isEmpty()) Text("Chưa có thông báo nào được đọc.", color = Color.Gray)
+                else recentNotifications.take(15).forEach { item ->
+                    Text("[${item.timeLabel}] ${item.appName}: ${item.text}", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -1025,12 +855,100 @@ private fun SettingsTab(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(14.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Card {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Cấu hình AI", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = providerDraft == "gemini",
+                        onClick = {
+                            providerDraft = "gemini"
+                            if (modelDraft.startsWith("gpt-")) modelDraft = "gemini-2.5-flash"
+                        },
+                        label = { Text("Gemini") }
+                    )
+                    FilterChip(
+                        selected = providerDraft == "openai",
+                        onClick = {
+                            providerDraft = "openai"
+                            if (modelDraft.startsWith("gemini-")) modelDraft = "gpt-4o-mini"
+                        },
+                        label = { Text("OpenAI") }
+                    )
+                }
+                OutlinedTextField(
+                    value = modelDraft,
+                    onValueChange = { modelDraft = it },
+                    label = { Text("Model") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = apiKeyDraft,
+                    onValueChange = { apiKeyDraft = it },
+                    label = { Text("API Key") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tự động đọc câu trả lời AI")
+                    Switch(checked = autoSpeakDraft, onCheckedChange = { autoSpeakDraft = it })
+                }
+                Button(
+                    onClick = {
+                        prefs.updateAiSettings(providerDraft, apiKeyDraft, modelDraft, autoSpeakDraft)
+                        savedNotice = "Đã lưu cấu hình AI"
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0))
+                ) { Text("Lưu cấu hình AI") }
+                if (savedNotice.isNotEmpty()) {
+                    Text(savedNotice, color = Color(0xFF2E7D32), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
 
-            
+        Card {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Từ khóa đánh thức & Cuộc gọi", fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Bật từ khóa đánh thức")
+                    Switch(checked = wakeWordEnabled, onCheckedChange = { prefs.setWakeWordEnabled(it) })
+                }
+                OutlinedTextField(
+                    value = wakeWordDraft,
+                    onValueChange = {
+                        wakeWordDraft = it
+                        prefs.setWakeWord(it)
+                    },
+                    label = { Text("Từ khóa đánh thức") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tự bật loa ngoài khi bắt máy")
+                    Switch(checked = autoSpeakerOnCall, onCheckedChange = { prefs.setAutoSpeakerOnCall(it) })
+                }
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onOpenLockAssistant, modifier = Modifier.weight(1f)) { Text("Mở màn hình khóa") }
+            OutlinedButton(onClick = onOpenAppSettings, modifier = Modifier.weight(1f)) { Text("Quyền ứng dụng") }
+        }
+    }
+}
