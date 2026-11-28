@@ -369,4 +369,37 @@ class AssistantLockActivity : ComponentActivity() {
         val body = JSONObject()
             .put(
                 "systemInstruction",
-                
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "text",
+                            "Bạn là trợ lý giọng nói ViCanton. Trả lời ngắn gọn, rõ ràng, tự nhiên bằng tiếng Việt (hoặc tiếng Quảng/Anh nếu người dùng yêu cầu)."
+                        )
+                    )
+                )
+            )
+            .put("contents", contentsArray)
+
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+            writer.write(body.toString())
+            writer.flush()
+        }
+
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        conn.disconnect()
+
+        val json = JSONObject(raw)
+        if (conn.responseCode !in 200..299) {
+            val errMsg = json.optJSONObject("error")?.optString("message") ?: "HTTP ${conn.responseCode}"
+            return "Lỗi Gemini: $errMsg"
+        }
+
+        val candidates = json.optJSONArray("candidates") ?: return "Không có phản hồi từ Gemini."
+        val first = candidates.optJSONObject(0) ?: return "Không có phản hồi từ Gemini."
+        val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: return "Không có nội dung trả lời."
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val t = parts.
+            
