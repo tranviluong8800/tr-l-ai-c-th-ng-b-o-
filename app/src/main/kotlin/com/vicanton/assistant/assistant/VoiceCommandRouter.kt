@@ -1,149 +1,146 @@
 package com.vicanton.assistant.assistant
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.telecom.TelecomManager
+import androidx.core.content.ContextCompat
 import com.vicanton.assistant.data.AppPrefs
 import java.text.Normalizer
 import java.util.Locale
 
-sealed class CommandResult {
-    data class Executed(val spokenFeedback: String) : CommandResult()
-    data class NeedsAi(val query: String) : CommandResult()
+sealed interface CommandResult {
+    data class Executed(val spokenFeedback: String) : CommandResult
+    data class NeedsAi(val query: String) : CommandResult
 }
 
 class VoiceCommandRouter(
     private val context: Context,
     private val prefs: AppPrefs
 ) {
-    fun route(rawUtterance: String): CommandResult {
-        val trimmed = rawUtterance.trim()
-        if (trimmed.isEmpty()) return CommandResult.Executed("Tôi chưa nghe rõ lệnh.")
 
-        val norm = foldAccents(trimmed.lowercase(Locale("vi", "VN")))
+    fun isAnswerCallCommand(rawText: String): Boolean {
+        val norm = normalize(rawText)
+        return norm.contains("bat may") ||
+            norm.contains("nghe may") ||
+            norm.contains("tra loi cuoc goi") ||
+            norm.contains("nhan cuoc goi")
+    }
 
-        val ytQuery = extractYouTubeQuery(trimmed, norm)
-        if (ytQuery != null) {
-            openYouTubeSearch(ytQuery)
-            return CommandResult.Executed("Đang mở YouTube tìm $ytQuery")
+    fun answerIncomingCall(): CommandResult {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ANSWER_PHONE_CALLS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPerm) {
+                return CommandResult.Executed("Chưa có quyền trả lời cuộc gọi.")
+            }
+            return try {
+                val telecom = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+                @Suppress("DEPRECATION")
+                telecom.acceptRingingCall()
+                if (prefs.autoSpeakerOnCall.value) {
+                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    @Suppress("DEPRECATION")
+                    audioManager.isSpeakerphoneOn = true
+                }
+                CommandResult.Executed("Đã bắt máy.")
+            } catch (e: Exception) {
+                CommandResult.Executed("Không thể bắt máy: ${e.message ?: "lỗi hệ thống"}")
+            }
+        }
+        return CommandResult.Executed("Phiên bản Android không hỗ trợ tự bắt máy.")
+    }
+
+    fun route(rawText: String): CommandResult {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return CommandResult.NeedsAi("")
+
+        val norm = normalize(trimmed)
+
+        if (isAnswerCallCommand(trimmed)) {
+            return answerIncomingCall()
         }
 
-        val appTarget = extractAppTarget(trimmed, norm)
-        if (appTarget != null) {
-            val openedApp = openInstalledAppByName(appTarget)
-            return if (openedApp != null) {
-                CommandResult.Executed("Đang mở $openedApp")
-            } else {
-                CommandResult.Executed("Không tìm thấy ứng dụng $appTarget trên máy")
+        if (norm.startsWith("mo bai hat ") || norm.startsWith("mo youtube ") || norm.startsWith("phat bai hat ")) {
+            val keyword = trimmed
+                .replaceFirst(Regex("^(mở bài hát|mo bai hat|mở youtube|mo youtube|phát bài hát|phat bai hat)\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (keyword.isNotEmpty()) {
+                openYouTubeSearch(keyword)
+                return CommandResult.Executed("Đang mở YouTube tìm $keyword")
+            }
+        }
+
+        if (norm.startsWith("mo ")) {
+            val appQuery = trimmed.replaceFirst(Regex("^(mở|mo)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            if (appQuery.isNotEmpty()) {
+                val openedLabel = openInstalledAppByName(appQuery)
+                if (openedLabel != null) {
+                    return CommandResult.Executed("Đang mở $openedLabel")
+                }
+                openYouTubeSearch(appQuery)
+                return CommandResult.Executed("Đang tìm $appQuery trên YouTube")
             }
         }
 
         return CommandResult.NeedsAi(trimmed)
     }
 
-    fun isAnswerCallCommand(rawUtterance: String): Boolean {
-        val norm = foldAccents(rawUtterance.lowercase(Locale("vi", "VN")))
-        return norm.contains("bat may") ||
-            norm.contains("nghe may") ||
-            norm.contains("tra loi") ||
-            norm.contains("nhac may")
-    }
-
-    @SuppressLint("MissingPermission")
-    fun acceptIncomingCall(): Boolean {
-        return try {
-            val telecom = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-            telecom.acceptRingingCall()
-            if (prefs.autoSpeakerOnCall.value) {
-                val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                audio.mode = AudioManager.MODE_IN_CALL
-                @Suppress("DEPRECATION")
-                audio.isSpeakerphoneOn = true
-            }
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun extractYouTubeQuery(original: String, norm: String): String? {
-        val prefixesNorm = listOf(
-            "mo bai hat ",
-            "phat bai hat ",
-            "mo youtube ",
-            "tim tren youtube ",
-            "mo nhac "
-        )
-        for (p in prefixesNorm) {
-            val idx = norm.indexOf(p)
-            if (idx >= 0) {
-                val startIdx = (idx + p.length).coerceAtMost(original.length)
-                val q = original.substring(startIdx).trim()
-                if (q.isNotEmpty()) return q
-            }
-        }
-        return null
-    }
-
     private fun openYouTubeSearch(query: String) {
-        val uri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}")
-        val ytIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+        val intent = Intent(Intent.ACTION_SEARCH).apply {
             setPackage("com.google.android.youtube")
+            putExtra(SearchManager.QUERY, query)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
-            context.startActivity(ytIntent)
+            context.startActivity(intent)
         } catch (_: Exception) {
-            val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(fallback)
+            val webIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(webIntent)
         }
     }
 
-    private fun extractAppTarget(original: String, norm: String): String? {
-        val prefixes = listOf("mo ung dung ", "mo app ", "mo ")
-        for (p in prefixes) {
-            if (norm.startsWith(p) && original.length > p.length) {
-                return original.substring(p.length).trim()
-            }
-        }
-        return null
-    }
-
-    private fun openInstalledAppByName(targetName: String): String? {
+    @SuppressLint("QueryPermissionsNeeded")
+    private fun openInstalledAppByName(query: String): String? {
+        val targetNorm = normalize(query)
         val pm = context.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
         @Suppress("DEPRECATION")
-        val resolveList = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
-        val normTarget = foldAccents(targetName.lowercase(Locale("vi", "VN")))
-
-        val bestMatch = resolveList.mapNotNull { info ->
-            val label = info.loadLabel(pm)?.toString() ?: return@mapNotNull null
-            val normLabel = foldAccents(label.lowercase(Locale("vi", "VN")))
-            val score = when {
-                normLabel == normTarget -> 100
-                normLabel.contains(normTarget) -> 80
-                normTarget.contains(normLabel) -> 70
-                else -> 0
-            }
-            if (score > 0) Triple(info.activityInfo.packageName, label, score) else null
-        }.maxByOrNull { it.third } ?: return null
-
-        val launchIntent = pm.getLaunchIntentForPackage(bestMatch.first)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val candidates = pm.queryIntentActivities(mainIntent, 0)
+        val match = candidates.firstOrNull { ri ->
+            val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
+            val pkg = ri.activityInfo?.packageName.orEmpty()
+            normalize(label).contains(targetNorm) || normalize(pkg).contains(targetNorm)
         } ?: return null
 
-        context.startActivity(launchIntent)
-        return bestMatch.second
+        val launchIntent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return null
+        return try {
+            context.startActivity(launchIntent)
+            match.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { query }
+        } catch (_: Exception) {
+            null
+        }
     }
 
-    private fun foldAccents(input: String): String {
-        val replacedĐ = input.replace("đ", "
-                                      
+    private fun normalize(input: String): String {
+        val decomposed = Normalizer.normalize(input.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace('đ', 'd')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+}
