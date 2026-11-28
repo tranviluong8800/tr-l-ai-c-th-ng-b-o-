@@ -401,5 +401,233 @@ class AssistantLockActivity : ComponentActivity() {
         val parts = first.optJSONObject("content")?.optJSONArray("parts") ?: return "Không có nội dung trả lời."
         val sb = StringBuilder()
         for (i in 0 until parts.length()) {
-            val t = parts.
-            
+            val t = parts.optJSONObject(i)?.optString("text").orEmpty()
+            if (t.isNotEmpty()) sb.append(t)
+        }
+        return sb.toString().trim().ifEmpty { "Trợ lý chưa có câu trả lời." }
+    }
+
+    private fun requestOpenAiCompat(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        userPrompt: String,
+        history: List<ChatTurn>
+    ): String {
+        val url = URL(endpoint)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+        }
+
+        val messages = JSONArray().put(
+            JSONObject()
+                .put("role", "system")
+                .put("content", "Bạn là trợ lý giọng nói ViCanton. Trả lời ngắn gọn, rõ ràng bằng tiếng Việt.")
+        )
+        history.takeLast(8).forEach { turn ->
+            messages.put(
+                JSONObject()
+                    .put("role", if (turn.role == "assistant") "assistant" else "user")
+                    .put("content", turn.content)
+            )
+        }
+        messages.put(
+            JSONObject()
+                .put("role", "user")
+                .put("content", userPrompt)
+        )
+
+        val body = JSONObject()
+            .put("model", model)
+            .put("messages", messages)
+
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+            writer.write(body.toString())
+            writer.flush()
+        }
+
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        conn.disconnect()
+
+        val json = JSONObject(raw)
+        if (conn.responseCode !in 200..299) {
+            val errMsg = json.optJSONObject("error")?.optString("message") ?: "HTTP ${conn.responseCode}"
+            return "Lỗi API: $errMsg"
+        }
+
+        val choices = json.optJSONArray("choices") ?: return "Không có phản hồi."
+        val msg = choices.optJSONObject(0)?.optJSONObject("message")
+        return msg?.optString("content")?.trim().orEmpty().ifEmpty { "Không có nội dung trả lời." }
+    }
+
+    override fun onDestroy() {
+        stopVoiceCapture()
+        activityScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
+    }
+}
+
+@Composable
+private fun LockScreenAssistantUi(
+    statusText: String,
+    partialText: String,
+    isListening: Boolean,
+    isSpeaking: Boolean,
+    chatHistory: List<ChatTurn>,
+    onMicClick: () -> Unit,
+    onAnswerCallClick: () -> Unit,
+    onStopSpeechClick: () -> Unit,
+    onCloseClick: () -> Unit
+) {
+    val bgBrush = Brush.verticalGradient(
+        colors = listOf(Color(0xFF0E1621), Color(0xFF172436), Color(0xFF0B1018))
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgBrush)
+            .padding(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "ViCanton Lock Assistant",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFAEC3DC)
+                    )
+                }
+                IconButton(onClick = onCloseClick) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Đóng",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (partialText.isNotBlank()) {
+                    item {
+                        Surface(
+                            color = Color(0xFF233752),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                text = "Đang nghe: $partialText",
+                                modifier = Modifier.padding(12.dp),
+                                color = Color(0xFFD9EBFF),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+
+                items(chatHistory.takeLast(12)) { turn ->
+                    val isUser = turn.role == "user"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                    ) {
+                        Surface(
+                            color = if (isUser) Color(0xFF1F5FA8) else Color(0xFF1D2B3E),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(0.86f)
+                        ) {
+                            Text(
+                                text = turn.content,
+                                modifier = Modifier.padding(12.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = onAnswerCallClick) {
+                        Icon(
+                            imageVector = Icons.Default.PhoneInTalk,
+                            contentDescription = null,
+                            tint = Color(0xFF8EC5FC),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Bắt máy", color = Color.White)
+                    }
+
+                    if (isSpeaking) {
+                        OutlinedButton(onClick = onStopSpeechClick) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = null,
+                                tint = Color(0xFFFF9E9E),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Tắt đọc", color = Color.White)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = onMicClick,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isListening) Color(0xFFD93848) else Color(0xFF2575FC)
+                    ),
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = "Micro",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+        }
+    }
+}
