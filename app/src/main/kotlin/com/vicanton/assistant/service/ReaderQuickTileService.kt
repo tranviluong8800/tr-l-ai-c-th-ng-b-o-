@@ -16,21 +16,25 @@ class ReaderQuickTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val app = ViCantonApp.instance
-        val next = !app.prefs.readerEnabled.value
-        app.prefs.setReaderEnabled(next)
-        if (!next) {
-            app.ttsEngine.stopSpeaking()
+        val app = applicationContext as? ViCantonApp ?: return
+        val nextEnabled = !app.prefs.readerEnabled.value
+        app.prefs.setReaderEnabled(nextEnabled)
+        if (!nextEnabled) {
+            app.ttsEngine.stop()
         }
         syncTileState()
     }
 
     private fun syncTileState() {
-        val enabled = ViCantonApp.instance.prefs.readerEnabled.value
-        qsTile?.apply {
-            state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            label = if (enabled) "Đọc TB: Bật" else "Đọc TB: Tắt"
-            updateTile()
+        val tile = qsTile ?: return
+        val app = applicationContext as? ViCantonApp
+        val enabled = app?.prefs?.readerEnabled?.value ?: false
+
+        tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.label = "Đọc thông báo"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.subtitle = if (enabled) "Đang bật" else "Đang tắt"
         }
+        tile.updateTile()
     }
 }
