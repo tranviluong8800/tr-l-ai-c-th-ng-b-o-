@@ -5,29 +5,33 @@ import android.content.Context
 import android.content.Intent
 import android.telephony.TelephonyManager
 import com.vicanton.assistant.ViCantonApp
-import com.vicanton.assistant.service.AssistantForegroundService
 
 class BootAndCallReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val action = intent.action ?: return
-        val app = context.applicationContext as? ViCantonApp ?: return
 
-        when (action) {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val ctx = context ?: return
+        val act = intent?.action ?: return
+        val app = ctx.applicationContext as? ViCantonApp ?: return
+
+        when (act) {
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+            Intent.ACTION_LOCKED_BOOT_COMPLETED -> {
                 if (app.prefs.wakeWordEnabled.value) {
-                    AssistantForegroundService.startService(context)
+                    val wakeIntent = Intent(ctx, com.vicanton.assistant.service.AssistantForegroundService::class.java).apply {
+                        action = com.vicanton.assistant.service.AssistantForegroundService.ACTION_START_WAKE
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        ctx.startForegroundService(wakeIntent)
+                    } else {
+                        ctx.startService(wakeIntent)
+                    }
                 }
             }
+
             TelephonyManager.ACTION_PHONE_STATE_CHANGED -> {
-                @Suppress("DEPRECATION")
                 val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
-                if (state == TelephonyManager.EXTRA_STATE_RINGING) {
-                    app.ttsEngine.stopSpeaking()
-                    AssistantForegroundService.startService(
-                        context,
-                        AssistantForegroundService.ACTION_LISTEN_FOR_CALL
-                    )
+                if (state == TelephonyManager.EXTRA_STATE_OFFHOOK || state == TelephonyManager.EXTRA_STATE_RINGING) {
+                    app.ttsEngine.stop()
                 }
             }
         }
