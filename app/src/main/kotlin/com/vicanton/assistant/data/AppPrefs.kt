@@ -49,7 +49,7 @@ class AppPrefs(context: Context) {
     val selectedPackages: StateFlow<Set<String>> = _selectedPackages.asStateFlow()
 
     private val _replacementDict = MutableStateFlow(loadDict())
-    val replacementDict: StateFlow> = _replacementDict.asStateFlow()
+    val replacementDict: StateFlow<Map<String, String>> = _replacementDict.asStateFlow()
 
     private val _recentNotifications = MutableStateFlow(loadRecentNotifications())
     val recentNotifications: StateFlow<List<ReadNotificationItem>> = _recentNotifications.asStateFlow()
