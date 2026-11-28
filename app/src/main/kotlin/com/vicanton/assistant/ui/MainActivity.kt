@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity() {
                 else voiceStatusState = "Không nhận diện được câu nói"
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_PARTIAL_RECOGNITION)
+                val text = partialResults?.getStringArrayList(RecognizerIntent.RESULTS_RECOGNITION)
                     ?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotEmpty()) partialSpokenState = text
             }
