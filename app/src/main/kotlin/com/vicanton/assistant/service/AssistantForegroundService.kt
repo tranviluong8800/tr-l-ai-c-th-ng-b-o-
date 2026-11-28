@@ -280,5 +280,10 @@ class AssistantForegroundService : Service() {
 
     companion object {
         const val CHANNEL_ID = "vicanton_wake_channel"
-
-        
+        const val NOTIFICATION_ID = 1001
+        const val ACTION_START_WAKE = "com.vicanton.assistant.action.START_WAKE"
+        const val ACTION_STOP_WAKE = "com.vicanton.assistant.action.STOP_WAKE"
+        const val ACTION_OPEN_LOCK_ASSISTANT = "com.vicanton.assistant.action.OPEN_LOCK_ASSISTANT"
+        const val ACTION_ANSWER_CALL = "com.vicanton.assistant.action.ANSWER_CALL"
+    }
+}
