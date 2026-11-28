@@ -1,11 +1,8 @@
 package com.vicanton.assistant.tts
 
-import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.os.Bundle
-import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.vicanton.assistant.data.AppPrefs
@@ -14,268 +11,257 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentLinkedQueue
-
-data class TtsVoiceStatus(
-    val viAvailable: Boolean = false,
-    val yueAvailable: Boolean = false,
-    val yueFallbackZhHk: Boolean = false,
-    val statusText: String = "Đang kiểm tra giọng nói..."
-)
-
-private data class SpeechSegment(
-    val text: String,
-    val isCantonese: Boolean
-)
 
 class BilingualTtsEngine(
     private val context: Context,
-    private val prefs: AppPrefs,
-    private val onSpeakingStateChanged: (Boolean) -> Unit
+    private val prefs: AppPrefs
 ) {
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val notificationManager =
-        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
 
-    private val _voiceStatus = MutableStateFlow(TtsVoiceStatus())
-    val voiceStatus: StateFlow<TtsVoiceStatus> = _voiceStatus.asStateFlow()
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
-    private val queue = ConcurrentLinkedQueue<SpeechSegment>()
-    private var isReady = false
-    private var isSpeakingNow = false
-    private var wakeLock: PowerManager.WakeLock? = null
-
-    private val viLocale = Locale("vi", "VN")
-    private val yueLocale = Locale.Builder().setLanguage("yue").setRegion("HK").build()
-    private val zhHkLocale = Locale("zh", "HK")
-    private var activeCantoneseLocale: Locale = yueLocale
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
     private var tts: TextToSpeech? = null
+    private var viAvailable = false
+    private var yueAvailable = false
+    private var enAvailable = false
+
+    private val pendingQueue = ArrayDeque<QueuedSpeech>()
+
+    private data class QueuedSpeech(
+        val text: String,
+        val locale: Locale,
+        val useNotificationVolume: Boolean
+    )
 
     init {
+        initEngine()
+    }
+
+    private fun initEngine() {
         tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                isReady = true
-                checkVoices()
-                setupListener()
-                flushQueue()
-            } else {
-                _voiceStatus.value = TtsVoiceStatus(
-                    viAvailable = false,
-                    yueAvailable = false,
-                    statusText = "Không khởi tạo được TTS"
-                )
+            if (status != TextToSpeech.SUCCESS) {
+                _isReady.value = false
+                return@TextToSpeech
             }
+
+            val engine = tts ?: return@TextToSpeech
+            val viLocale = Locale("vi", "VN")
+            val yueLocale = Locale("yue", "HK")
+            val enLocale = Locale.US
+
+            viAvailable = isLocaleSupported(engine, viLocale)
+            yueAvailable = isLocaleSupported(engine, yueLocale) ||
+                isLocaleSupported(engine, Locale("zh", "HK"))
+            enAvailable = isLocaleSupported(engine, enLocale)
+
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    _isSpeaking.value = true
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    _isSpeaking.value = false
+                    flushNext()
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    _isSpeaking.value = false
+                    flushNext()
+                }
+
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    _isSpeaking.value = false
+                    flushNext()
+                }
+            })
+
+            _isReady.value = true
+            flushNext()
         }
     }
 
-    fun checkVoices() {
-        val engine = tts ?: return
-        val viRes = engine.isLanguageAvailable(viLocale)
-        val viOk = viRes >= TextToSpeech.LANG_AVAILABLE
-
-        val yueRes = engine.isLanguageAvailable(yueLocale)
-        val zhHkRes = engine.isLanguageAvailable(zhHkLocale)
-
-        val (yueOk, fallbackZh, chosenHk) = when {
-            yueRes >= TextToSpeech.LANG_AVAILABLE -> Triple(true, false, yueLocale)
-            zhHkRes >= TextToSpeech.LANG_AVAILABLE -> Triple(true, true, zhHkLocale)
-            else -> Triple(false, false, yueLocale)
+    private fun isLocaleSupported(engine: TextToSpeech, locale: Locale): Boolean {
+        return try {
+            val res = engine.isLanguageAvailable(locale)
+            res == TextToSpeech.LANG_AVAILABLE ||
+                res == TextToSpeech.LANG_COUNTRY_AVAILABLE ||
+                res == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE
+        } catch (_: Exception) {
+            false
         }
-        activeCantoneseLocale = chosenHk
+    }
 
-        val hkLabel = when {
-            yueRes >= TextToSpeech.LANG_AVAILABLE -> "yue-HK (Sẵn sàng)"
-            zhHkRes >= TextToSpeech.LANG_AVAILABLE -> "zh-HK fallback (Sẵn sàng)"
-            else -> "yue-HK / zh-HK (Thiếu gói giọng)"
+    fun speakNotification(appLabel: String, content: String) {
+        val clean = content.trim()
+        if (clean.isEmpty()) return
+        speakText("$appLabel: $clean", useNotificationVolume = true)
+    }
+
+    fun speakAssistant(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        speakText(clean, useNotificationVolume = false)
+    }
+
+    fun speakText(text: String, useNotificationVolume: Boolean = false) {
+        val segments = splitMixedSegments(text)
+        if (segments.isEmpty()) return
+
+        for (seg in segments) {
+            if (seg.text.isBlank()) continue
+            val chosenLocale = pickLocale(seg.kind)
+            pendingQueue.addLast(QueuedSpeech(seg.text, chosenLocale, useNotificationVolume))
         }
-        val viLabel = if (viOk) "vi-VN (Sẵn sàng)" else "vi-VN (Thiếu gói giọng)"
 
-        _voiceStatus.value = TtsVoiceStatus(
-            viAvailable = viOk,
-            yueAvailable = yueOk,
-            yueFallbackZhHk = fallbackZh,
-            statusText = "$viLabel • $hkLabel"
-        )
+        if (_isReady.value && !_isSpeaking.value) {
+            flushNext()
+        }
     }
 
-    fun isDoNotDisturbActive(): Boolean {
-        return notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-    }
-
-    fun speakNotification(rawText: String) {
-        if (isDoNotDisturbActive()) return
-        val normalized = normalizeText(rawText, prefs.replacementDict.value)
-        if (normalized.isBlank()) return
-        enqueueSegments(splitByLanguage(normalized))
-    }
-
-    fun speakAssistantReply(rawText: String) {
-        val cleaned = rawText.replace("*", "").replace("#", "").trim()
-        if (cleaned.isBlank()) return
-        val normalized = normalizeText(cleaned, prefs.replacementDict.value)
-        enqueueSegments(splitByLanguage(normalized))
-    }
-
-    fun stopSpeaking() {
-        queue.clear()
-        tts?.stop()
-        releaseWakeLockAndNotify(false)
+    fun stop() {
+        pendingQueue.clear()
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        _isSpeaking.value = false
     }
 
     fun shutdown() {
-        stopSpeaking()
-        tts?.shutdown()
-        tts = null
-    }
-
-    private fun enqueueSegments(segments: List<SpeechSegment>) {
-        if (segments.isEmpty()) return
-        queue.addAll(segments)
-        if (isReady && !isSpeakingNow) {
-            flushQueue()
+        stop()
+        try {
+            tts?.shutdown()
+        } catch (_: Exception) {
         }
+        tts = null
+        _isReady.value = false
     }
 
-    private fun setupListener() {
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                acquireShortWakeLock()
-                isSpeakingNow = true
-                onSpeakingStateChanged(true)
-            }
-
-            override fun onDone(utteranceId: String?) {
-                if (queue.isNotEmpty()) {
-                    flushQueue()
-                } else {
-                    releaseWakeLockAndNotify(false)
-                }
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                if (queue.isNotEmpty()) {
-                    flushQueue()
-                } else {
-                    releaseWakeLockAndNotify(false)
-                }
-            }
-        })
-    }
-
-    private fun flushQueue() {
+    private fun flushNext() {
         val engine = tts ?: return
-        val next = queue.poll() ?: run {
-            releaseWakeLockAndNotify(false)
+        if (!_isReady.value) return
+        if (pendingQueue.isEmpty()) {
+            _isSpeaking.value = false
             return
         }
 
-        val maxAlarmVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-        val targetAlarmVol = (maxAlarmVol * prefs.readerVolume.value).toInt().coerceIn(0, maxAlarmVol)
-        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarmVol, 0)
-
-        engine.language = if (next.isCantonese) activeCantoneseLocale else viLocale
-        engine.setSpeechRate(prefs.speechRate.value)
+        val next = pendingQueue.removeFirst()
+        val rate = prefs.speechRate.value.coerceIn(0.5f, 2.0f)
+        val volume = if (next.useNotificationVolume) {
+            prefs.readerVolume.value.coerceIn(0f, 1f)
+        } else {
+            1.0f
+        }
 
         val audioAttrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setUsage(
+                if (next.useNotificationVolume) {
+                    AudioAttributes.USAGE_NOTIFICATION
+                } else {
+                    AudioAttributes.USAGE_MEDIA
+                }
+            )
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
+        engine.setAudioAttributes(audioAttrs)
+        engine.language = next.locale
+        engine.setSpeechRate(rate)
+
         val params = Bundle().apply {
-            putParcelable(TextToSpeech.Engine.KEY_PARAM_AUDIO_ATTRIBUTES, audioAttrs)
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
         }
 
-        acquireShortWakeLock()
-        isSpeakingNow = true
-        onSpeakingStateChanged(true)
-        engine.speak(next.text, TextToSpeech.QUEUE_FLUSH, params, UUID.randomUUID().toString())
-    }
-
-    private fun acquireShortWakeLock() {
-        if (wakeLock == null) {
-            wakeLock = powerManager.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "ViCanton:TtsWakeLock"
-            ).apply { setReferenceCounted(false) }
-        }
-        if (wakeLock?.isHeld == false) {
-            wakeLock?.acquire(15_000L)
+        val utteranceId = UUID.randomUUID().toString()
+        val result = engine.speak(next.text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+        if (result == TextToSpeech.ERROR) {
+            _isSpeaking.value = false
+            flushNext()
         }
     }
 
-    private fun releaseWakeLockAndNotify(speaking: Boolean) {
-        isSpeakingNow = speaking
-        if (!speaking && wakeLock?.isHeld == true) {
-            try {
-                wakeLock?.release()
-            } catch (_: Exception) {
+    private fun pickLocale(kind: SegmentKind): Locale {
+        return when (kind) {
+            SegmentKind.CANTONESE -> {
+                if (yueAvailable) Locale("yue", "HK")
+                else if (viAvailable) Locale("vi", "VN")
+                else Locale.getDefault()
+            }
+            SegmentKind.ENGLISH -> {
+                if (enAvailable) Locale.US
+                else if (viAvailable) Locale("vi", "VN")
+                else Locale.getDefault()
+            }
+            SegmentKind.VIETNAMESE -> {
+                if (viAvailable) Locale("vi", "VN")
+                else Locale.getDefault()
             }
         }
-        onSpeakingStateChanged(speaking)
     }
 
-    companion object {
-        private val cjkRegex = Regex("[\\u4E00-\\u9FFF\\u3400-\\u4DBF]+")
+    private enum class SegmentKind {
+        VIETNAMESE,
+        CANTONESE,
+        ENGLISH
+    }
 
-        fun normalizeText(input: String, dict: Map<String, String>): String {
-            var out = input.trim()
-            dict.entries
-                .sortedByDescending { it.key.length }
-                .forEach { (k, v) ->
-                    val pattern = Regex("\\b${Regex.escape(k)}\\b", RegexOption.IGNORE_CASE)
-                    out = out.replace(pattern, v)
-                }
+    private data class TextSegment(
+        val text: String,
+        val kind: SegmentKind
+    )
 
-            val wordRegex = Regex("\\p{L}{2,}")
-            out = wordRegex.replace(out) { match ->
-                val token = match.value
-                if (!cjkRegex.containsMatchIn(token) && token == token.uppercase(Locale("vi", "VN"))) {
-                    token.lowercase(Locale("vi", "VN"))
-                } else {
-                    token
-                }
+    private fun splitMixedSegments(input: String): List<TextSegment> {
+        val result = mutableListOf<TextSegment>()
+        val buf = StringBuilder()
+        var currentKind: SegmentKind? = null
+
+        fun flushBuf() {
+            val s = buf.toString().trim()
+            val k = currentKind
+            if (s.isNotEmpty() && k != null) {
+                result.add(TextSegment(s, k))
             }
-            return out
+            buf.setLength(0)
         }
 
-        private fun splitByLanguage(text: String): List<SpeechSegment> {
-            val segments = mutableListOf<SpeechSegment>()
-            val currentBuf = StringBuilder()
-            var currentIsHk: Boolean? = null
-
-            for (ch in text) {
-                val isHkChar = isCjkCharacter(ch)
-                val isNeutral = ch.isWhitespace() || (!ch.isLetter() && !isHkChar)
-
-                if (isNeutral) {
-                    currentBuf.append(ch)
-                } else {
-                    if (currentIsHk != null && currentIsHk != isHkChar) {
-                        val flushStr = currentBuf.toString().trim()
-                        if (flushStr.isNotEmpty()) {
-                            segments.add(SpeechSegment(flushStr, currentIsHk))
-                        }
-                        currentBuf.clear()
-                    }
-                    currentIsHk = isHkChar
-                    currentBuf.append(ch)
+        for (ch in input) {
+            val kind = classifyChar(ch)
+            if (kind == null) {
+                if (buf.isNotEmpty()) {
+                    buf.append(ch)
                 }
+                continue
             }
-
-            val tail = currentBuf.toString().trim()
-            if (tail.isNotEmpty()) {
-                segments.add(SpeechSegment(tail, currentIsHk ?: false))
+            if (currentKind != null && kind != currentKind && buf.isNotEmpty()) {
+                flushBuf()
             }
-            return segments
+            currentKind = kind
+            buf.append(ch)
         }
+        flushBuf()
+        return result
+    }
 
-        private fun isCjkCharacter(ch: Char): Boolean {
-            val code = ch.code
-            return code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF
+    private fun classifyChar(ch: Char): SegmentKind? {
+        val code = ch.code
+        if (code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF) {
+            return SegmentKind.CANTONESE
         }
+        if (ch.isLetter()) {
+            val viSpecial = "ăâđêôơưĂÂĐÊÔƠƯáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵÁÀẢÃẠẮẰẲẴẶẤẦẨẪẬÉÈẺẼẸẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌỐỒỔỖỘỚỜỞỠỢÚÙỦŨỤỨỪỬỮỰÝỲỶỸỴ"
+            if (ch in viSpecial) {
+                return SegmentKind.VIETNAMESE
+            }
+            return if (code in 0x0041..0x005A || code in 0x0061..0x007A) {
+                SegmentKind.ENGLISH
+            } else {
+                SegmentKind.VIETNAMESE
+            }
+        }
+        return null
     }
 }
