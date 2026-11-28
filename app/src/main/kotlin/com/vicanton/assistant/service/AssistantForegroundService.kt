@@ -229,9 +229,9 @@ class AssistantForegroundService : Service() {
 
     private fun normalize(input: String): String {
         val decomposed = Normalizer.normalize(input.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return decomposed.replace(Regex("\p{InCombiningDiacriticalMarks}+"), "")
             .replace('đ', 'd')
-            .replace(Regex("\\s+"), " ")
+            .replace(Regex("\s+"), " ")
             .trim()
     }
 
