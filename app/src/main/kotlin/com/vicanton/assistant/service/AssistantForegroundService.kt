@@ -131,7 +131,7 @@ class AssistantForegroundService : Service() {
 
             override fun onResults(results: Bundle?) {
                 isListening = false
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val matches = results?.getStringArrayList(RecognizerIntent.RESULTS_RECOGNITION).orEmpty()
                 val heard = matches.firstOrNull()?.trim().orEmpty()
                 if (heard.isNotEmpty()) {
                     handleHeardPhrase(heard)
@@ -229,9 +229,9 @@ class AssistantForegroundService : Service() {
 
     private fun normalize(input: String): String {
         val decomposed = Normalizer.normalize(input.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        return decomposed.replace(Regex("\p{InCombiningDiacriticalMarks}+"), "")
+        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
             .replace('đ', 'd')
-            .replace(Regex("\s+"), " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
     }
 
