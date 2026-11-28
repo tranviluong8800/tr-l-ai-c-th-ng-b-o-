@@ -412,14 +412,11 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt))))
+                val sysParts = JSONArray().put(
+                    JSONObject().put("text", "Bạn là trợ lý ViCanton. Trả lời ngắn gọn, rõ ràng, tự nhiên.")
+                )
                 val body = JSONObject()
-                    .put(
-                        "systemInstruction",
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", "Bạn là trợ lý ViCanton. Trả lời ngắn gọn, rõ ràng, tự nhiên."))
-                        )
-                    )
+                    .put("systemInstruction", JSONObject().put("parts", sysParts))
                     .put("contents", contents)
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()); it.flush() }
                 val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
@@ -464,6 +461,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainAssistantScreen(
