@@ -205,7 +205,7 @@ class AssistantLockActivity : ComponentActivity() {
         speechRecognizer = recognizer
         recognizer.startListening(intent)
     }
- 
+
     private fun stopVoiceCapture() {
         isListeningState = false
         try {
@@ -216,7 +216,8 @@ class AssistantLockActivity : ComponentActivity() {
         }
         speechRecognizer = null
     }
-        private fun handleSpokenQuery(spoken: String) {
+
+    private fun handleSpokenQuery(spoken: String) {
         val app = applicationContext as ViCantonApp
         val prefs = app.prefs
 
@@ -280,8 +281,152 @@ class AssistantLockActivity : ComponentActivity() {
                 requestGemini(
                     apiKey = apiKey,
                     model = model.ifEmpty { "gemini-2.5-flash" },
-                    userPrompt =
-               @Composable
+                    userPrompt = userPrompt,
+                    history = history
+                )
+            }
+        } catch (e: Exception) {
+            "Lỗi gọi AI: ${e.message ?: "không xác định"}"
+        }
+    }
+
+    private fun requestGemini(
+        apiKey: String,
+        model: String,
+        userPrompt: String,
+        history: List<ChatTurn>
+    ): String {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+        }
+
+        val contentsArray = JSONArray()
+        history.takeLast(8).forEach { turn ->
+            val role = if (turn.role == "assistant") "model" else "user"
+            contentsArray.put(
+                JSONObject()
+                    .put("role", role)
+                    .put("parts", JSONArray().put(JSONObject().put("text", turn.content)))
+            )
+        }
+        contentsArray.put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+        )
+
+        val sysParts = JSONArray().put(
+            JSONObject().put(
+                "text",
+                "Bạn là trợ lý giọng nói ViCanton. Trả lời ngắn gọn, rõ ràng, tự nhiên bằng tiếng Việt."
+            )
+        )
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", sysParts))
+            .put("contents", contentsArray)
+
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+            writer.write(body.toString())
+            writer.flush()
+        }
+
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        conn.disconnect()
+
+        val json = JSONObject(raw)
+        if (conn.responseCode !in 200..299) {
+            val errMsg = json.optJSONObject("error")?.optString("message") ?: "HTTP ${conn.responseCode}"
+            return "Lỗi Gemini: $errMsg"
+        }
+
+        val parts = json.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: return "Không có phản hồi từ Gemini."
+
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val t = parts.optJSONObject(i)?.optString("text").orEmpty()
+            if (t.isNotEmpty()) sb.append(t)
+        }
+        return sb.toString().trim().ifEmpty { "Trợ lý chưa có câu trả lời." }
+    }
+
+    private fun requestOpenAiCompat(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        userPrompt: String,
+        history: List<ChatTurn>
+    ): String {
+        val url = URL(endpoint)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+        }
+
+        val messages = JSONArray().put(
+            JSONObject()
+                .put("role", "system")
+                .put("content", "Bạn là trợ lý giọng nói ViCanton. Trả lời ngắn gọn, rõ ràng bằng tiếng Việt.")
+        )
+        history.takeLast(8).forEach { turn ->
+            messages.put(
+                JSONObject()
+                    .put("role", if (turn.role == "assistant") "assistant" else "user")
+                    .put("content", turn.content)
+            )
+        }
+        messages.put(JSONObject().put("role", "user").put("content", userPrompt))
+
+        val body = JSONObject().put("model", model).put("messages", messages)
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+            writer.write(body.toString())
+            writer.flush()
+        }
+
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        conn.disconnect()
+
+        val json = JSONObject(raw)
+        if (conn.responseCode !in 200..299) {
+            val errMsg = json.optJSONObject("error")?.optString("message") ?: "HTTP ${conn.responseCode}"
+            return "Lỗi API: $errMsg"
+        }
+
+        return json.optJSONArray("choices")
+            ?.optJSONObject(0)
+            ?.optJSONObject("message")
+            ?.optString("content")
+            ?.trim()
+            .orEmpty()
+            .ifEmpty { "Không có nội dung trả lời." }
+    }
+
+    override fun onDestroy() {
+        stopVoiceCapture()
+        activityScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
+    }
+}
+
+@Composable
 private fun LockScreenAssistantUi(
     statusText: String,
     partialText: String,
@@ -372,7 +517,7 @@ private fun LockScreenAssistantUi(
                 }
             }
 
-             Column(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -411,5 +556,18 @@ private fun LockScreenAssistantUi(
                     onClick = onMicClick,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isListening) Color(0xFFD93848) else
-                        
+                        containerColor = if (isListening) Color(0xFFD93848) else Color(0xFF2575FC)
+                    ),
+                    modifier = Modifier.size(72.dp).clip(CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = "Micro",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+        }
+    }
+}
