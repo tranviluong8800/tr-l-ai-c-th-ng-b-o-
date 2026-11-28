@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="ViCanton Assistant — Trợ lý thông minh Tiếng Việt & Quảng Đông, đánh thức khi khóa màn hình, đa giọng nói và quản lý thông báo sống động." />
+  <title>ViCanton Assistant — Trợ Lý Thông Minh Đa Ngôn Ngữ</title>
+  <style>
+    :root {
+      --bg-dark: #070913;
+      --bg-card: rgba(18, 23, 42, 0.78);
+      --bg-card-hover: rgba(28, 36, 66, 0.92);
+      --text-main: #f4f7ff;
+      --text-muted: #9aa7cc;
+      --accent-1: #00e5ff;
+      --accent-2: #8b5cf6;
+      --accent-3: #ff2e93;
+      --accent-4: #10b981;
+      --border-glass: rgba(255, 255, 255, 0.12);
+      --shadow-glow: 0 20px 50px rgba(0, 229, 255, 0.14);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      line-height: 1.65;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(circle at 12% 15%, rgba(0, 229, 255, 0.18), transparent 36%),
+        radial-gradient(circle at 86% 18%, rgba(139, 92, 246, 0.22), transparent 40%),
+        radial-gradient(circle at 50% 85%, rgba(255, 46, 147, 0.14), transparent 45%);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: rgba(7, 9, 19, 0.72);
+      border-bottom: 1px solid var(--border-glass);
+    }
+
+    .nav-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 800;
+      font-size: 1.15rem;
+      letter-spacing: 0.3px;
+    }
+
+    .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent-1), var(--accent-2), var(--accent-3));
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 24px rgba(139, 92, 246, 0.5);
+      font-size: 1.1rem;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 24px;
+      font-size: 0.95rem;
+      color: var(--text-muted);
+    }
+
+    .nav-links a:hover {
+      color: var(--accent-1);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 22px;
+      border-radius: 14px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: #050711;
+      background: linear-gradient(135deg, var(--accent-1), #5eead4, var(--accent-2));
+      box-shadow: 0 10px 30px rgba(0, 229, 255, 0.32);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      cursor: pointer;
+      border: none;
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 36px rgba(139, 92, 246, 0.45);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 22px;
+      border-radius: 14px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: var(--text-main);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border-glass);
+      transition: background 0.2s ease, border-color 0.2s ease;
+      cursor: pointer;
+    }
+
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(0, 229, 255, 0.45);
+    }
+
+    .hero {
+      padding: 72px 0 56px;
+      text-align: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--accent-1);
+      background: rgba(0, 229, 255, 0.1);
+      border: 1px solid rgba(0, 229, 255, 0.28);
+      margin-bottom: 20px;
+    }
+
+    .hero h1 {
+      font-size: clamp(2.2rem, 5vw, 3.65rem);
+      line-height: 1.15;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      margin-bottom: 18px;
+      background: linear-gradient(90deg, #ffffff 10%, var(--accent-1) 50%, #c084fc 85%, var(--accent-3) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero p {
+      max-width: 720px;
+      margin: 0 auto 28px;
+      font-size: 1.08rem;
+      color: var(--text-muted);
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 44px;
+    }
+
+    .demo-box {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: 24px;
+      padding: 24px;
+      box-shadow: var(--shadow-glow);
+      text-align: left;
+    }
+
+    .demo-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-glass);
+    }
+
+    .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: #6ee7b7;
+    }
+
+    .status-dot::before {
+      content: "";
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent-4);
+      box-shadow: 0 0 12px var(--accent-4);
+    }
+
+    .voice-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .voice-btn {
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-muted);
+      border: 1px solid var(--border-glass);
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .voice-btn.active,
+    .voice-btn:hover {
+      color: #060913;
+      background: linear-gradient(135deg, var(--accent-1), #a78bfa);
+      border-color: transparent;
+    }
+
+    .demo-bubble {
+      background: rgba(7, 9, 19, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      padding: 18px;
+      min-height: 92px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .demo-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-1);
+      font-weight: 700;
+    }
+
+    .demo-quote {
+      font-size: 1.05rem;
+      color: var(--text-main);
+    }
+
+    section {
+      padding: 56px 0;
+    }
+
+    .section-head {
+      text-align: center;
+      max-width: 680px;
+      margin: 0 auto 38px;
+    }
+
+    .section-head h2 {
+      font-size: clamp(1.65rem, 3.5vw, 2.35rem);
+      font-weight: 800;
+      margin-bottom: 10px;
+    }
+
+    .section-head p {
+      color: var(--text-muted);
+      font-size: 1rem;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: 20px;
+      padding: 24px;
+      transition: transform 0.22s ease, background 0.22s ease, border-color 0.22s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-4px);
+      background: var(--bg-card-hover);
+      border-color: rgba(0, 229, 255, 0.35);
+    }
+
+    .icon-chip {
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      font-size: 1.35rem;
+      margin-bottom: 16px;
+      background: linear-gradient(135deg, rgba(0, 229, 255, 0.18), rgba(139, 92, 246, 0.25));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .card h3 {
+      font-size: 1.15rem;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--text-muted);
+      font-size: 0.94rem;
+    }
+
+    .status-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+
+    .status-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: 16px;
+      padding: 18px;
+    }
+
+    .badge {
+      flex-shrink: 0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+
+    .badge-ready {
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .badge-next {
+      background: rgba(139, 92, 246, 0.18);
+      color: #d8b4fe;
+      border: 1px solid rgba(139, 92, 246, 0.38);
+    }
+
+    footer {
+      border-top: 1px solid var(--border-glass);
+      padding: 32px 0;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    @media (max-width: 720px) {
+      .nav-links {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav-wrap">
+      <a href="#top" class="brand">
+        <span class="brand-badge">🎙️</span>
+        <span>ViCanton Assistant</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Tính năng</a>
+        <a href="#voices">Giọng nói</a>
+        <a href="#roadmap">Cập nhật</a>
+      </nav>
+      <a href="#roadmap" class="btn-primary">Bản Build APK</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="pill">✨ Tiếng Việt (vi-VN) • Quảng Đông • Màn Hình Khóa</div>
+        <h1>Trợ Lý Thông Minh Sống Động Cho Mọi Khoảnh Khắc</h1>
+        <p>
+          Gọi trợ lý ngay khi màn hình đang tắt hoặc khóa màn hình, tùy chọn nhiều phong cách giọng nói
+          và kiểm soát thông báo rõ ràng, chuẩn tiếng Việt.
+        </p>
+        <div class="hero-actions">
+          <a href="#voices" class="btn-primary">Thử Chuyển Giọng Đọc</a>
+          <a href="#features" class="btn-secondary">Khám Phá Tính Năng</a>
+        </div>
+
+        <div class="demo-box" id="voices">
+          <div class="demo-top">
+            <span class="status-dot">Ngôn ngữ mặc định: Tiếng Việt (vi-VN)</span>
+            <div class="voice-pills" role="tablist" aria-label="Chọn phong cách giọng nói">
+              <button class="voice-btn active" data-voice="vi-standard" type="button">Tiếng Việt Chuẩn</button>
+              <button class="voice-btn" data-voice="stephen-chow" type="button">Hài Kiểu Châu Tinh Trì</button>
+              <button class="voice-btn" data-voice="cantonese" type="button">Quảng Đông (Cantonese)</button>
+            </div>
+          </div>
+          <div class="demo-bubble">
+            <span class="demo-label" id="demoLabel">Phong cách: Tiếng Việt Chuẩn (vi-VN)</span>
+            <p class="demo-quote" id="demoQuote">
+              “Mình đã sẵn sàng nghe lệnh tiếng Việt. Bạn cần mở ứng dụng, gọi điện hay hỏi thông tin gì?”
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2>Nâng Cấp Trọng Tâm</h2>
+          <p>Thiết kế gọn gàng, hiện đại, ưu tiên tốc độ phản hồi và trải nghiệm thực tế trên Android.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <div class="icon-chip">🔒</div>
+            <h3>Gọi Trợ Lý Khi Màn Hình Khóa</h3>
+            <p>
+              Kích hoạt trợ lý nhanh chóng ngay cả khi màn hình tắt hoặc đang khóa, hỗ trợ đánh thức bằng từ khóa và thao tác rảnh tay.
+            </p>
+          </article>
+          <article class="card">
+            <div class="icon-chip">🎭</div>
+            <h3>Đa Giọng Nói & Phong Cách</h3>
+            <p>
+              Chuyển đổi linh hoạt giữa giọng tiếng Việt chuẩn, Quảng Đông hoặc phong cách hài hước dí dỏm kiểu Châu Tinh Trì.
+            </p>
+          </article>
+          <article class="card">
+            <div class="icon-chip">📲</div>
+            <h3>Danh Sách App Đầy Đủ</h3>
+            <p>
+              Hiển thị đầy đủ ứng dụng người dùng và ứng dụng hệ thống để chọn lọc nguồn thông báo chính xác, giao diện tinh gọn không rườm rà.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="container">
+        <div class="section-head">
+          <h2>Trạng Thái Hạng Mục</h2>
+          <p>Tổng hợp các cải tiến và bản sửa lỗi cho dự án ViCanton Assistant trên GitHub.</p>
+        </div>
+        <div class="status-list">
+          <div class="status-item">
+            <span class="badge badge-ready">VI-VN</span>
+            <div>
+              <strong>Chuẩn hóa ngôn ngữ thoại Tiếng Việt</strong>
+              <p style="color: var(--text-muted); font-size: 0.9rem;">Mặc định tiếng Việt rõ ràng, chỉ đọc khi được gọi hoặc đúng luồng kích hoạt.</p>
+            </div>
+          </div>
+          <div class="status-item">
+            <span class="badge badge-next">UI / UX</span>
+            <div>
+              <strong>Giao diện hiện đại & tinh gọn</strong>
+              <p style="color: var(--text-muted); font-size: 0.9rem;">Màu sắc sống động, bỏ khung từ điển thay thế phát âm không cần thiết.</p>
+            </div>
+          </div>
+          <div class="status-item">
+            <span class="badge badge-next">SYSTEM APPS</span>
+            <div>
+              <strong>Liệt kê đủ app hệ thống & khóa màn hình</strong>
+              <p style="color: var(--text-muted); font-size: 0.9rem;">Bổ sung đầy đủ ứng dụng hệ thống và tối ưu gọi trợ lý khi khóa màn hình.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>ViCanton Assistant • Sẵn sàng triển khai lên GitHub Pages / Repository</p>
+    </div>
+  </footer>
+
+  <script>
+    const samples = {
+      "vi-standard": {
+        label: "Phong cách: Tiếng Việt Chuẩn (vi-VN)",
+        quote: "“Mình đã sẵn sàng nghe lệnh tiếng Việt. Bạn cần mở ứng dụng, gọi điện hay hỏi thông tin gì?”"
+      },
+      "stephen-chow": {
+        label: "Phong cách: Hài Kiểu Châu Tinh Trì",
+        quote: "“Ê đại ca, màn hình tắt rồi mà gọi là có mặt liền! Có việc gì lớn lao hay chỉ muốn nghe tui chém gió cho vui?”"
+      },
+      "cantonese": {
+        label: "Phong cách: Quảng Đông (Cantonese)",
+        quote: "“我已經準備好啦！熄咗mon都可以即刻叫我幫手，有咩要我做？”"
+      }
+    };
+
+    const buttons = document.querySelectorAll(".voice-btn");
+    const labelEl = document.getElementById("demoLabel");
+    const quoteEl = document.getElementById("demoQuote");
+
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        buttons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const key = btn.getAttribute("data-voice");
+        if (samples[key]) {
+          labelEl.textContent = samples[key].label;
+          quoteEl.textContent = samples[key].quote;
+        }
+      });
+    });
+  </script>
+</body>
+</html>
